@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>Infinite Power Tower Map (-3 to 3)</title>
+  <title>Infinite Power Tower Map (-3 to 3) with Audio</title>
   <style>
     body {
       margin: 0;
@@ -20,6 +20,7 @@
       cursor: crosshair;
       max-width: 95vw;
       height: auto;
+      touch-action: none;
     }
     .legend {
       display: flex;
@@ -43,6 +44,11 @@
       font-size: 14px;
       color: #a8b2d1;
     }
+    #audioStatus {
+      margin-top: 6px;
+      font-size: 13px;
+      color: #ffd700;
+    }
   </style>
 </head>
 <body>
@@ -51,21 +57,52 @@
   <div class="legend">
     <span><span class="dot" style="background:#1e64ff;"></span>Blue: Converges inside unit circle (|z| ≤ 1)</span>
     <span><span class="dot" style="background:#8a2be2;"></span>Violet: Bounded outside unit circle</span>
-    <span><span class="dot" style="background:#0a0a0c; border:1px solid #555;"></span>Black: Explodes</span>
+    <span><span class="dot" style="background:#0a0a0c; border:1px solid #555;"></span>Black: Explodes (Silent)</span>
     <span><span class="dot" style="background:#ffd700;"></span>Yellow: Tower path</span>
   </div>
   <div id="info">Hover over the map to inspect c = a + bi</div>
+  <div id="audioStatus">🔊 Click or tap the map once to enable sound</div>
 
   <script>
     window.addEventListener("load", function () {
       const canvas = document.getElementById("mapCanvas");
       const ctx = canvas.getContext("2d");
       const info = document.getElementById("info");
+      const audioStatus = document.getElementById("audioStatus");
 
       const WIDTH = 600;
       const HEIGHT = 600;
       const MAX_ITER = 150;
       const ESCAPE_RADIUS_SQ = 1e20;
+
+      // Web Audio setup
+      let audioCtx = null;
+      let osc = null;
+      let gainNode = null;
+      let audioEnabled = false;
+
+      function initAudio() {
+        if (!audioCtx) {
+          const AudioContext = window.AudioContext || window.webkitAudioContext;
+          audioCtx = new AudioContext();
+          osc = audioCtx.createOscillator();
+          gainNode = audioCtx.createGain();
+
+          osc.type = "sine";
+          gainNode.gain.setValueAtTime(0, audioCtx.currentTime);
+
+          osc.connect(gainNode);
+          gainNode.connect(audioCtx.destination);
+          osc.start();
+        }
+        if (audioCtx.state === "suspended") {
+          audioCtx.resume();
+        }
+        audioEnabled = true;
+        audioStatus.textContent = "🔊 Sound active (Pitch = endpoint pitch + 50)";
+      }
+
+      canvas.addEventListener("pointerdown", initAudio);
 
       function evaluateTower(cRe, cIm) {
         if (cRe === 0 && cIm === 0) return { status: "blue", zRe: 0, zIm: 0 };
@@ -94,6 +131,7 @@
           : { status: "violet", zRe, zIm };
       }
 
+      // Render fractal map
       const imgData = ctx.createImageData(WIDTH, HEIGHT);
       const data = imgData.data;
 
@@ -117,6 +155,7 @@
 
       ctx.putImageData(imgData, 0, 0);
 
+      // Draw reference axes and unit circle
       const cx = WIDTH / 2;
       const cy = HEIGHT / 2;
       ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
@@ -132,7 +171,7 @@
 
       const baseImage = ctx.getImageData(0, 0, WIDTH, HEIGHT);
 
-      canvas.addEventListener("mousemove", function (e) {
+      function handleInspect(e) {
         ctx.putImageData(baseImage, 0, 0);
 
         const rect = canvas.getBoundingClientRect();
@@ -143,13 +182,29 @@
         const res = evaluateTower(re, im);
 
         const cStr = `${re.toFixed(3)} ${im >= 0 ? "+" : "-"} ${Math.abs(im).toFixed(3)}i`;
+
         if (res.status === "black") {
-          info.textContent = `c = ${cStr}  |  Result: Explodes (→ ∞)`;
+          info.textContent = `c = ${cStr}  |  Result: Explodes (→ ∞)  |  Sound: Muted`;
+          if (audioEnabled && gainNode) {
+            gainNode.gain.setTargetAtTime(0, audioCtx.currentTime, 0.015);
+          }
         } else {
+          // Convert endpoint height (zIm from -3 to +3) to MIDI note (0–120) + 50, then to Hz
+          const clampedIm = Math.max(-3, Math.min(3, res.zIm));
+          const basePitch = ((clampedIm + 3) / 6) * 60; // 0 to 60 range based on vertical landing
+          const pitch = basePitch + 50; // Always add 50 to pitch (range: 50 to 110)
+          const freq = 440 * Math.pow(2, (pitch - 69) / 12);
+
           const zStr = `${res.zRe.toFixed(4)} ${res.zIm >= 0 ? "+" : "-"} ${Math.abs(res.zIm).toFixed(4)}i`;
-          info.textContent = `c = ${cStr}  |  Zone: ${res.status.toUpperCase()}  |  z₁₅₀ ≈ ${zStr}`;
+          info.textContent = `c = ${cStr}  |  z₁₅₀ ≈ ${zStr}  |  Pitch: ${pitch.toFixed(1)} (${Math.round(freq)} Hz)`;
+
+          if (audioEnabled && osc && gainNode) {
+            osc.frequency.setTargetAtTime(freq, audioCtx.currentTime, 0.015);
+            gainNode.gain.setTargetAtTime(0.15, audioCtx.currentTime, 0.015);
+          }
         }
 
+        // Draw yellow tower path
         if (re !== 0 || im !== 0) {
           const logRe = 0.5 * Math.log(re * re + im * im);
           const logIm = Math.atan2(im, re);
@@ -175,6 +230,13 @@
             if (!Number.isFinite(zRe * zRe + zIm * zIm) || zRe * zRe + zIm * zIm > 1e6) break;
           }
           ctx.stroke();
+        }
+      }
+
+      canvas.addEventListener("pointermove", handleInspect);
+      canvas.addEventListener("pointerleave", function () {
+        if (audioEnabled && gainNode) {
+          gainNode.gain.setTargetAtTime(0, audioCtx.currentTime, 0.02);
         }
       });
     });
