@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>Infinite Power Tower Map (-3 to 3) with Audio</title>
+  <title>Infinite Power Tower Map - Button Controls</title>
   <style>
     body {
       margin: 0;
@@ -14,6 +14,7 @@
       align-items: center;
       justify-content: center;
       min-height: 100vh;
+      user-select: none;
     }
     canvas {
       border: 1px solid #333;
@@ -22,56 +23,121 @@
       height: auto;
       touch-action: none;
     }
+    .control-panel {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      margin-top: 12px;
+    }
+    .dpad {
+      display: grid;
+      grid-template-columns: repeat(3, 44px);
+      grid-template-rows: repeat(3, 40px);
+      gap: 4px;
+    }
+    .action-buttons {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .zoom-row {
+      display: flex;
+      gap: 8px;
+    }
+    button {
+      padding: 8px 14px;
+      font-size: 15px;
+      font-weight: bold;
+      border: 1px solid #444;
+      border-radius: 6px;
+      background-color: #1c1c24;
+      color: #ffffff;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    button:hover {
+      background-color: #2b2b36;
+    }
+    button:active {
+      background-color: #3a3a4a;
+    }
+    .dpad button {
+      padding: 0;
+      font-size: 18px;
+    }
+    #soundBtn {
+      background-color: #ffd700;
+      color: #0e0e12;
+      border: none;
+    }
+    #soundBtn.active {
+      background-color: #2ecc71;
+      color: #ffffff;
+    }
     .legend {
       display: flex;
       flex-wrap: wrap;
       justify-content: center;
-      gap: 16px;
-      margin-top: 10px;
-      font-size: 14px;
+      gap: 14px;
+      margin-top: 12px;
+      font-size: 13px;
     }
     .dot {
       display: inline-block;
-      width: 12px;
-      height: 12px;
+      width: 11px;
+      height: 11px;
       border-radius: 50%;
-      margin-right: 6px;
+      margin-right: 5px;
       vertical-align: middle;
     }
     #info {
       margin-top: 8px;
       font-family: monospace;
-      font-size: 14px;
+      font-size: 13px;
       color: #a8b2d1;
-    }
-    #soundBtn {
-      margin-top: 10px;
-      padding: 8px 18px;
-      font-size: 15px;
-      font-weight: bold;
-      border: none;
-      border-radius: 6px;
-      background-color: #ffd700;
-      color: #0e0e12;
-      cursor: pointer;
-    }
-    #soundBtn.active {
-      background-color: #2ecc71;
-      color: #ffffff;
+      text-align: center;
     }
   </style>
 </head>
 <body>
   <canvas id="mapCanvas" width="600" height="600"></canvas>
 
+  <div class="control-panel">
+    <!-- Directional Pad -->
+    <div class="dpad">
+      <div></div>
+      <button id="upBtn" title="Move Up">⬆️</button>
+      <div></div>
+      <button id="leftBtn" title="Move Left">⬅️</button>
+      <button id="resetBtn" title="Reset View (-3 to 3)">↺</button>
+      <button id="rightBtn" title="Move Right">➡️</button>
+      <div></div>
+      <button id="downBtn" title="Move Down">⬇️</button>
+      <div></div>
+    </div>
+
+    <!-- Zoom & Sound Buttons -->
+    <div class="action-buttons">
+      <button id="soundBtn">🔊 Enable Sound</button>
+      <div class="zoom-row">
+        <button id="zoomInBtn">➕ Zoom In</button>
+        <button id="zoomOutBtn">➖ Zoom Out</button>
+      </div>
+    </div>
+  </div>
+
   <div class="legend">
-    <span><span class="dot" style="background:#1e64ff;"></span>Blue: Converges inside unit circle (|z| ≤ 1)</span>
-    <span><span class="dot" style="background:#8a2be2;"></span>Violet: Bounded outside unit circle</span>
+    <span><span class="dot" style="background:#1e64ff;"></span>Blue: Converges inside unit circle</span>
+    <span><span class="dot" style="background:#8a2be2;"></span>Violet: Bounded outside</span>
     <span><span class="dot" style="background:#0a0a0c; border:1px solid #555;"></span>Black: Explodes (Silent)</span>
     <span><span class="dot" style="background:#ffd700;"></span>Yellow: Tower path</span>
   </div>
-  <div id="info">Hover over the map to inspect c = a + bi</div>
-  <button id="soundBtn">🔊 Click to Enable Sound</button>
+
+  <div id="info">Hover or tap on the map to inspect c = a + bi</div>
 
   <script>
     window.addEventListener("load", function () {
@@ -85,6 +151,13 @@
       const MAX_ITER = 150;
       const ESCAPE_RADIUS_SQ = 1e20;
 
+      // Camera view state (-3 to 3 -> center (0,0), halfSpan = 3)
+      let centerRe = 0.0;
+      let centerIm = 0.0;
+      let halfSpan = 3.0;
+      let baseImage = null;
+
+      // Audio state
       let audioCtx = null;
       let osc = null;
       let gainNode = null;
@@ -97,7 +170,7 @@
           osc = audioCtx.createOscillator();
           gainNode = audioCtx.createGain();
 
-          osc.type = "triangle"; // Clearer and easier to hear than sine
+          osc.type = "triangle";
           osc.frequency.value = 440;
           gainNode.gain.value = 0;
 
@@ -109,20 +182,27 @@
           await audioCtx.resume();
         }
         audioReady = true;
-        soundBtn.textContent = "🔊 Sound Enabled! Hover or Drag on Map";
+        soundBtn.textContent = "🔊 Sound Active";
         soundBtn.classList.add("active");
 
-        // Play a brief test blip so you know audio works immediately
         const now = audioCtx.currentTime;
         gainNode.gain.setValueAtTime(0.25, now);
-        gainNode.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+        gainNode.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
       }
 
       soundBtn.addEventListener("click", enableAudio);
-      canvas.addEventListener("pointerdown", function (e) {
-        if (!audioReady) enableAudio();
-        handleInspect(e);
-      });
+
+      function pixelToComplex(px, py) {
+        const re = centerRe + ((px / (WIDTH - 1)) * 2 - 1) * halfSpan;
+        const im = centerIm + (1 - (py / (HEIGHT - 1)) * 2) * halfSpan;
+        return { re, im };
+      }
+
+      function complexToPixel(re, im) {
+        const px = (((re - centerRe) / halfSpan + 1) / 2) * (WIDTH - 1);
+        const py = ((1 - (im - centerIm) / halfSpan) / 2) * (HEIGHT - 1);
+        return { px, py };
+      }
 
       function evaluateTower(cRe, cIm) {
         if (cRe === 0 && cIm === 0) return { status: "blue", zRe: 0, zIm: 0 };
@@ -151,57 +231,61 @@
           : { status: "violet", zRe, zIm };
       }
 
-      // Render fractal map
-      const imgData = ctx.createImageData(WIDTH, HEIGHT);
-      const data = imgData.data;
+      function renderMap() {
+        const imgData = ctx.createImageData(WIDTH, HEIGHT);
+        const data = imgData.data;
 
-      for (let py = 0; py < HEIGHT; py++) {
-        const im = 3.0 - (py / (HEIGHT - 1)) * 6.0;
-        for (let px = 0; px < WIDTH; px++) {
-          const re = -3.0 + (px / (WIDTH - 1)) * 6.0;
-          const res = evaluateTower(re, im);
+        for (let py = 0; py < HEIGHT; py++) {
+          const im = centerIm + (1 - (py / (HEIGHT - 1)) * 2) * halfSpan;
+          for (let px = 0; px < WIDTH; px++) {
+            const re = centerRe + ((px / (WIDTH - 1)) * 2 - 1) * halfSpan;
+            const res = evaluateTower(re, im);
 
-          let r = 10, g = 10, b = 12;
-          if (res.status === "blue") { r = 30; g = 100; b = 255; }
-          else if (res.status === "violet") { r = 138; g = 43; b = 226; }
+            let r = 10, g = 10, b = 12;
+            if (res.status === "blue") { r = 30; g = 100; b = 255; }
+            else if (res.status === "violet") { r = 138; g = 43; b = 226; }
 
-          const idx = (py * WIDTH + px) * 4;
-          data[idx] = r;
-          data[idx + 1] = g;
-          data[idx + 2] = b;
-          data[idx + 3] = 255;
+            const idx = (py * WIDTH + px) * 4;
+            data[idx] = r;
+            data[idx + 1] = g;
+            data[idx + 2] = b;
+            data[idx + 3] = 255;
+          }
         }
+
+        ctx.putImageData(imgData, 0, 0);
+
+        // Draw axes and unit circle aligned with current view
+        const origin = complexToPixel(0, 0);
+        const unitRadiusPx = (1.0 / halfSpan) * (WIDTH / 2);
+
+        ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, origin.py); ctx.lineTo(WIDTH, origin.py);
+        ctx.moveTo(origin.px, 0); ctx.lineTo(origin.px, HEIGHT);
+        ctx.stroke();
+
+        if (unitRadiusPx > 1 && unitRadiusPx < 10000) {
+          ctx.beginPath();
+          ctx.arc(origin.px, origin.py, unitRadiusPx, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        baseImage = ctx.getImageData(0, 0, WIDTH, HEIGHT);
       }
 
-      ctx.putImageData(imgData, 0, 0);
-
-      // Draw reference axes and unit circle
-      const cx = WIDTH / 2;
-      const cy = HEIGHT / 2;
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(0, cy); ctx.lineTo(WIDTH, cy);
-      ctx.moveTo(cx, 0); ctx.lineTo(cx, HEIGHT);
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(cx, cy, WIDTH / 6, 0, Math.PI * 2);
-      ctx.stroke();
-
-      const baseImage = ctx.getImageData(0, 0, WIDTH, HEIGHT);
-
-      function handleInspect(e) {
+      function updateHover(clientX, clientY) {
+        if (!baseImage) return;
         ctx.putImageData(baseImage, 0, 0);
 
         const rect = canvas.getBoundingClientRect();
-        const px = ((e.clientX - rect.left) / rect.width) * WIDTH;
-        const py = ((e.clientY - rect.top) / rect.height) * HEIGHT;
-        const re = -3.0 + (px / (WIDTH - 1)) * 6.0;
-        const im = 3.0 - (py / (HEIGHT - 1)) * 6.0;
+        const px = ((clientX - rect.left) / rect.width) * WIDTH;
+        const py = ((clientY - rect.top) / rect.height) * HEIGHT;
+        const { re, im } = pixelToComplex(px, py);
         const res = evaluateTower(re, im);
 
-        const cStr = `${re.toFixed(3)} ${im >= 0 ? "+" : "-"} ${Math.abs(im).toFixed(3)}i`;
+        const cStr = `${re.toFixed(4)} ${im >= 0 ? "+" : "-"} ${Math.abs(im).toFixed(4)}i`;
 
         if (res.status === "black") {
           info.textContent = `c = ${cStr}  |  Result: Explodes (→ ∞)  |  Sound: Muted`;
@@ -210,7 +294,6 @@
             gainNode.gain.setValueAtTime(0, audioCtx.currentTime);
           }
         } else {
-          // Map endpoint imaginary coordinate (-3 to 3) -> 0 to 60, then + 50
           const clampedIm = Math.max(-3, Math.min(3, res.zIm));
           const basePitch = ((clampedIm + 3) / 6) * 60;
           const pitch = basePitch + 50;
@@ -238,31 +321,63 @@
           ctx.beginPath();
 
           for (let i = 0; i < 60; i++) {
-            const sx = ((zRe + 3.0) / 6.0) * (WIDTH - 1);
-            const sy = ((3.0 - zIm) / 6.0) * (HEIGHT - 1);
-            if (i === 0) ctx.moveTo(sx, sy);
-            else ctx.lineTo(sx, sy);
-
-            const prodRe = zRe * logRe - zIm * logIm;
-            const prodIm = zRe * logIm + zIm * logRe;
-            const mag = Math.exp(prodRe);
-            zRe = mag * Math.cos(prodIm);
-            zIm = mag * Math.sin(prodIm);
-
-            if (!Number.isFinite(zRe * zRe + zIm * zIm) || zRe * zRe + zIm * zIm > 1e6) break;
-          }
-          ctx.stroke();
-        }
-      }
-
-      canvas.addEventListener("pointermove", handleInspect);
-      canvas.addEventListener("pointerleave", function () {
-        if (audioReady && gainNode) {
-          gainNode.gain.cancelScheduledValues(audioCtx.currentTime);
-          gainNode.gain.setValueAtTime(0, audioCtx.currentTime);
-        }
-      });
-    });
-  </script>
-</body>
-</html>
+const pt = complexToPixel(zRe, zIm);
+if (i === 0) ctx.moveTo(pt.px, pt.py);
+else ctx.lineTo(pt.px, pt.py);
+const prodRe = zRe * logRe - zIm * logIm;
+const prodIm = zRe * logIm + zIm * logRe;
+const mag = Math.exp(prodRe);
+zRe = mag * Math.cos(prodIm);
+zIm = mag * Math.sin(prodIm);
+if (!Number.isFinite(zRe * zRe + zIm * zIm) || zRe * zRe + zIm * zIm > 1e6) break;
+}
+ctx.stroke();
+}
+}
+// Hover & touch inspection on canvas
+canvas.addEventListener("pointermove", function (e) {
+updateHover(e.clientX, e.clientY);
+});
+canvas.addEventListener("pointerdown", function (e) {
+updateHover(e.clientX, e.clientY);
+});
+canvas.addEventListener("pointerleave", function () {
+if (audioReady && gainNode) {
+gainNode.gain.cancelScheduledValues(audioCtx.currentTime);
+gainNode.gain.setValueAtTime(0, audioCtx.currentTime);
+}
+});
+// Directional D-Pad Buttons
+document.getElementById("upBtn").addEventListener("click", function () {
+centerIm += halfSpan * 0.35;
+renderMap();
+});
+document.getElementById("downBtn").addEventListener("click", function () {
+centerIm -= halfSpan * 0.35;
+renderMap();
+});
+document.getElementById("leftBtn").addEventListener("click", function () {
+centerRe -= halfSpan * 0.35;
+renderMap();
+});
+document.getElementById("rightBtn").addEventListener("click", function () {
+centerRe += halfSpan * 0.35;
+renderMap();
+});
+// Zoom & Reset Buttons
+document.getElementById("zoomInBtn").addEventListener("click", function () {
+halfSpan *= 0.65;
+renderMap();
+});
+document.getElementById("zoomOutBtn").addEventListener("click", function () {
+halfSpan *= 1.5;
+renderMap();
+});
+document.getElementById("resetBtn").addEventListener("click", function () {
+centerRe = 0.0;
+centerIm = 0.0;
+halfSpan = 3.0;
+renderMap();
+});
+renderMap();
+});
