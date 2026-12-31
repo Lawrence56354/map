@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Infinite Power Tower Map (-3 to 3)</title>
+  <style>
+    body {
+      margin: 0;
+      background-color: #0e0e12;
+      color: #ffffff;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+    }
+    canvas {
+      border: 1px solid #333;
+      cursor: crosshair;
+      max-width: 95vw;
+      height: auto;
+    }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 16px;
+      margin-top: 10px;
+      font-size: 14px;
+    }
+    .dot {
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      margin-right: 6px;
+      vertical-align: middle;
+    }
+    #info {
+      margin-top: 8px;
+      font-family: monospace;
+      font-size: 14px;
+      color: #a8b2d1;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="mapCanvas" width="600" height="600"></canvas>
+
+  <div class="legend">
+    <span><span class="dot" style="background:#1e64ff;"></span>Blue: Converges inside unit circle (|z| ≤ 1)</span>
+    <span><span class="dot" style="background:#8a2be2;"></span>Violet: Bounded outside unit circle</span>
+    <span><span class="dot" style="background:#0a0a0c; border:1px solid #555;"></span>Black: Explodes</span>
+    <span><span class="dot" style="background:#ffd700;"></span>Yellow: Tower path</span>
+  </div>
+  <div id="info">Hover over the map to inspect c = a + bi</div>
+
+  <script>
+    window.addEventListener("load", function () {
+      const canvas = document.getElementById("mapCanvas");
+      const ctx = canvas.getContext("2d");
+      const info = document.getElementById("info");
+
+      const WIDTH = 600;
+      const HEIGHT = 600;
+      const MAX_ITER = 150;
+      const ESCAPE_RADIUS_SQ = 1e20;
+
+      function evaluateTower(cRe, cIm) {
+        if (cRe === 0 && cIm === 0) return { status: "blue", zRe: 0, zIm: 0 };
+
+        const logRe = 0.5 * Math.log(cRe * cRe + cIm * cIm);
+        const logIm = Math.atan2(cIm, cRe);
+        let zRe = cRe;
+        let zIm = cIm;
+
+        for (let i = 0; i < MAX_ITER; i++) {
+          const prodRe = zRe * logRe - zIm * logIm;
+          const prodIm = zRe * logIm + zIm * logRe;
+
+          const mag = Math.exp(prodRe);
+          zRe = mag * Math.cos(prodIm);
+          zIm = mag * Math.sin(prodIm);
+
+          const magSq = zRe * zRe + zIm * zIm;
+          if (!Number.isFinite(magSq) || magSq > ESCAPE_RADIUS_SQ) {
+            return { status: "black", zRe: Infinity, zIm: Infinity };
+          }
+        }
+
+        return (zRe * zRe + zIm * zIm <= 1.0)
+          ? { status: "blue", zRe, zIm }
+          : { status: "violet", zRe, zIm };
+      }
+
+      const imgData = ctx.createImageData(WIDTH, HEIGHT);
+      const data = imgData.data;
+
+      for (let py = 0; py < HEIGHT; py++) {
+        const im = 3.0 - (py / (HEIGHT - 1)) * 6.0;
+        for (let px = 0; px < WIDTH; px++) {
+          const re = -3.0 + (px / (WIDTH - 1)) * 6.0;
+          const res = evaluateTower(re, im);
+
+          let r = 10, g = 10, b = 12;
+          if (res.status === "blue") { r = 30; g = 100; b = 255; }
+          else if (res.status === "violet") { r = 138; g = 43; b = 226; }
+
+          const idx = (py * WIDTH + px) * 4;
+          data[idx] = r;
+          data[idx + 1] = g;
+          data[idx + 2] = b;
+          data[idx + 3] = 255;
+        }
+      }
+
+      ctx.putImageData(imgData, 0, 0);
+
+      const cx = WIDTH / 2;
+      const cy = HEIGHT / 2;
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, cy); ctx.lineTo(WIDTH, cy);
+      ctx.moveTo(cx, 0); ctx.lineTo(cx, HEIGHT);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(cx, cy, WIDTH / 6, 0, Math.PI * 2);
+      ctx.stroke();
+
+      const baseImage = ctx.getImageData(0, 0, WIDTH, HEIGHT);
+
+      canvas.addEventListener("mousemove", function (e) {
+        ctx.putImageData(baseImage, 0, 0);
+
+        const rect = canvas.getBoundingClientRect();
+        const px = ((e.clientX - rect.left) / rect.width) * WIDTH;
+        const py = ((e.clientY - rect.top) / rect.height) * HEIGHT;
+        const re = -3.0 + (px / (WIDTH - 1)) * 6.0;
+        const im = 3.0 - (py / (HEIGHT - 1)) * 6.0;
+        const res = evaluateTower(re, im);
+
+        const cStr = `${re.toFixed(3)} ${im >= 0 ? "+" : "-"} ${Math.abs(im).toFixed(3)}i`;
+        if (res.status === "black") {
+          info.textContent = `c = ${cStr}  |  Result: Explodes (→ ∞)`;
+        } else {
+          const zStr = `${res.zRe.toFixed(4)} ${res.zIm >= 0 ? "+" : "-"} ${Math.abs(res.zIm).toFixed(4)}i`;
+          info.textContent = `c = ${cStr}  |  Zone: ${res.status.toUpperCase()}  |  z₁₅₀ ≈ ${zStr}`;
+        }
+
+        if (re !== 0 || im !== 0) {
+          const logRe = 0.5 * Math.log(re * re + im * im);
+          const logIm = Math.atan2(im, re);
+          let zRe = re;
+          let zIm = im;
+
+          ctx.strokeStyle = "#ffd700";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+
+          for (let i = 0; i < 60; i++) {
+            const sx = ((zRe + 3.0) / 6.0) * (WIDTH - 1);
+            const sy = ((3.0 - zIm) / 6.0) * (HEIGHT - 1);
+            if (i === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+
+            const prodRe = zRe * logRe - zIm * logIm;
+            const prodIm = zRe * logIm + zIm * logRe;
+            const mag = Math.exp(prodRe);
+            zRe = mag * Math.cos(prodIm);
+            zIm = mag * Math.sin(prodIm);
+
+            if (!Number.isFinite(zRe * zRe + zIm * zIm) || zRe * zRe + zIm * zIm > 1e6) break;
+          }
+          ctx.stroke();
+        }
+      });
+    });
+  </script>
+</body>
+</html>
